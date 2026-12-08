@@ -1,3 +1,5 @@
+const User = require("../models/User");
+const { sendEmail } = require("../services/emailService");
 const mongoose = require("mongoose");
 const Payment = require("../models/Payment");
 const Membership = require("../models/Membership");
@@ -109,6 +111,138 @@ const getAllPayments = async (req, res) => {
         });
     } catch (error) {
         console.error("Error fetching payments:", error);
+
+        return res.status(500).json({
+            message: "Server error",
+        });
+    }
+};
+
+
+// Admin: Export payments as CSV
+const exportPaymentsCSV = async (req, res) => {
+    try {
+        const { startDate, endDate } = req.query || {};
+
+        const parseDate = (value) => {
+            if (
+                typeof value !== "string" ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(value)
+            ) {
+                return null;
+            }
+
+            const date = new Date(`${value}T00:00:00.000Z`);
+
+            if (
+                Number.isNaN(date.getTime()) ||
+                date.toISOString().slice(0, 10) !== value
+            ) {
+                return null;
+            }
+
+            return date;
+        };
+
+        const start = startDate ? parseDate(startDate) : null;
+        const end = endDate ? parseDate(endDate) : null;
+
+        if ((startDate && !start) || (endDate && !end)) {
+            return res.status(400).json({
+                message: "Dates must be valid and use YYYY-MM-DD format",
+            });
+        }
+
+        if (start && end && start > end) {
+            return res.status(400).json({
+                message: "startDate cannot be after endDate",
+            });
+        }
+
+        const filter = {};
+
+        if (start || end) {
+            filter.createdAt = {};
+
+            if (start) {
+                filter.createdAt.$gte = start;
+            }
+
+            if (end) {
+                const dayAfterEnd = new Date(end);
+                dayAfterEnd.setUTCDate(dayAfterEnd.getUTCDate() + 1);
+                filter.createdAt.$lt = dayAfterEnd;
+            }
+        }
+
+        const payments = await Payment.find(filter)
+            .populate("member", "firstName lastName email")
+            .populate("membership", "membershipType status")
+            .sort({ createdAt: -1 });
+
+        const headers = [
+            "Payment ID",
+            "Member Name",
+            "Member Email",
+            "Membership Type",
+            "Membership Status",
+            "Purpose",
+            "Amount",
+            "Currency",
+            "Payment Method",
+            "Payment Status",
+            "Transaction ID",
+            "Created At",
+            "Paid At",
+        ];
+
+        // Escape CSV values and guard against spreadsheet formula injection.
+        const escapeCSV = (value) => {
+            let text = value == null ? "" : String(value);
+
+            if (/^[\s]*[=+\-@]/.test(text)) {
+                text = `'${text}`;
+            }
+
+            return `"${text.replace(/"/g, '""')}"`;
+        };
+
+        const rows = payments.map((payment) => {
+            const memberName = payment.member
+                ? `${payment.member.firstName || ""} ${payment.member.lastName || ""}`.trim()
+                : "";
+
+            return [
+                payment._id,
+                memberName,
+                payment.member?.email,
+                payment.membership?.membershipType,
+                payment.membership?.status,
+                payment.purpose,
+                payment.amount,
+                payment.currency,
+                payment.paymentMethod,
+                payment.status,
+                payment.transactionId,
+                payment.createdAt?.toISOString(),
+                payment.paidAt?.toISOString(),
+            ];
+        });
+
+        const csv = [
+            headers.map(escapeCSV).join(","),
+            ...rows.map((row) => row.map(escapeCSV).join(",")),
+        ].join("\r\n");
+
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader(
+            "Content-Disposition",
+            'attachment; filename="payments.csv"'
+        );
+
+        return res.status(200).send(csv);
+    } catch (error) {
+        console.error("Error exporting payments:", error);
 
         return res.status(500).json({
             message: "Server error",
@@ -319,6 +453,44 @@ const updatePaymentStatus = async (req, res) => {
             updatedPayment = payment;
 
         });
+
+        // Send confirmation email only after a successful payment transaction.
+        if (status === "paid") {
+            try {
+                const member = await User.findById(updatedPayment.member);
+
+                if (member && member.email) {
+
+
+                    const purposeText =
+                        updatedPayment.purpose === "renewal"
+                            ? "membership renewal"
+                            : "membership";
+
+                    const message =
+                        `Your ${purposeText} payment of ` +
+                        ` ${updatedPayment.currency} ${updatedPayment.amount} was successful`;
+                        
+
+                    await sendEmail({
+                        to: member.email,
+                        subject: "Gym membership payment confirmation",
+                        text: message,
+                        html: `
+                            <h2>Payment Successful!</h2>
+                            <p>Hello ${member.firstName},</p>
+                            <p>${message}</p>
+                            <p>Thank you for being a member of our gym!</p>
+                        `,
+                    });
+                }
+            } catch (emailError) {
+                console.error(
+                    "Payment confirmation email failed:",
+                    emailError.message
+                );
+            }
+        }
         return res.status(200).json({
             message: "Payment status updated successfully",
             payment: updatedPayment,
@@ -364,13 +536,71 @@ const getMyPayments = async(req,res) => {
 };
 
 // Admin: Get revenue summary
+
 const getRevenueSummary = async (req, res) => {
     try {
-        const summary = await Payment.aggregate([
+        const { startDate, endDate} = req.query || {};
+
+        //validate YYYY-MM-DD dates and ensure they are real calendar dates.
+        const parseDate = (value) =>{
+            if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                return null;
+
+            }
+
+            const date = new Date(`${value}T00:00:00.000Z`);
+
+            if (
+                Number.isNaN(date.getTime()) ||
+                date.toISOString().slice(0, 10) !== value
+            ) {
+                return null;
+            }
+            return date;
+        };
+
+        const start = startDate ? parseDate(startDate) : null;
+        const end = endDate ? parseDate(endDate) : null;
+
+        if((startDate && !start) || (endDate && !end)) {
+            return res.status(400).json({
+                message: "Dates must be valid and use YYYY-MM-DD format"
+            });
+        }
+
+        if (start && end && start > end) {
+            return res.status(400).json({
+                message:"startDate cannot be after endDate"
+            });
+        }
+        //Build an inclusive date range using UTC boundaries
+        const dateFilter = {};
+        
+        if (start) {
+            dateFilter.$gte = start;
+        }
+
+        if (end) {
+            const dayAfterEnd = new Date(end);
+            dayAfterEnd.setUTCDate(dayAfterEnd.getUTCDate() + 1);
+            dateFilter.$lt = dayAfterEnd;
+        }
+        const pipeline = [];
+
+        if (start || end) {
+            pipeline.push({
+                $match: {
+                    createdAt: dateFilter
+                }
+            });
+        }
+
+        pipeline.push(
             {
                 $group: {
                     _id: null,
-                    totalPayments: { $sum: 1 },
+
+                    totalPayments: {$sum: 1},
 
                     paidPayments: {
                         $sum: {
@@ -383,7 +613,6 @@ const getRevenueSummary = async (req, res) => {
                             $cond: [{ $eq: ["$status", "pending"] }, 1, 0]
                         }
                     },
-
                     failedPayments: {
                         $sum: {
                             $cond: [{ $eq: ["$status", "failed"] }, 1, 0]
@@ -396,7 +625,7 @@ const getRevenueSummary = async (req, res) => {
                         }
                     },
 
-                    totalRevenue: {
+                    grossRevenue: {
                         $sum: {
                             $cond: [
                                 { $eq: ["$status", "paid"] },
@@ -404,10 +633,38 @@ const getRevenueSummary = async (req, res) => {
                                 0
                             ]
                         }
+                    },
+
+                    refundedAmount: {
+                        $sum: {
+                            $cond: [
+                                { $eq: ["$status", "refunded"] },
+                                "$amount",
+                                0
+                            ]
+                        }
+                    }
+                }
+            },
+            {
+                $project: {
+                    _id: 0,
+                    totalPayments: 1,
+                    paidPayments: 1,
+                    pendingPayments: 1,
+                    failedPayments: 1,
+                    refundedPayments: 1,
+                    grossRevenue: 1,
+                    refundedAmount: 1,
+                    netRevenue: {
+                        $subtract: ["$grossRevenue", "$refundedAmount"]
                     }
                 }
             }
-        ]);
+        );
+
+
+        const summary = await Payment.aggregate(pipeline);
 
         const result = summary[0] || {
             totalPayments: 0,
@@ -415,7 +672,9 @@ const getRevenueSummary = async (req, res) => {
             pendingPayments: 0,
             failedPayments: 0,
             refundedPayments: 0,
-            totalRevenue: 0
+            grossRevenue: 0,
+            refundedAmount: 0,
+            netRevenue: 0
         };
 
         return res.status(200).json({
@@ -425,7 +684,13 @@ const getRevenueSummary = async (req, res) => {
             pendingPayments: result.pendingPayments,
             failedPayments: result.failedPayments,
             refundedPayments: result.refundedPayments,
-            totalRevenue: result.totalRevenue
+
+            // Backward compatibility
+            totalRevenue: result.grossRevenue,
+
+            grossRevenue: result.grossRevenue,
+            refundedAmount: result.refundedAmount,
+            netRevenue: result.netRevenue
         });
 
     } catch (error) {
@@ -436,11 +701,103 @@ const getRevenueSummary = async (req, res) => {
         });
     }
 };
+
+
+const refundPayment = async(req, res) => {
+    const { id } = req.params;
+
+    if(!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({
+            message: "Invalid payment ID",
+        });
+    }
+    
+    const session = await mongoose.startSession();
+
+    try{
+        let refundedPayment;
+
+        await session.withTransaction(async()=>{
+            //only paid payments can be refunded.
+            const payment = await Payment.findOneAndUpdate(
+                {
+                    _id: id,
+                    status: "paid",
+                },
+                {
+                    $set: {
+                        status: "refunded",
+                    },
+                },
+                {
+                    returnDocument: "after",
+                    session,
+                }   
+            );
+            if(!payment) {
+                const error = new Error(
+                    "Payment not found or is not eligible for a refund"
+                );
+                error.statusCode = 400;
+                throw error;
+            }
+
+            if(payment.purpose === "membership") {
+                //check whether another paid payment supports this membership.
+                const otherPaidPayment = await Payment.exists({
+                    membership: payment.membership,
+                    _id: {$ne: payment._id},
+                    status: "paid",
+                }).session(session);
+
+                if(!otherPaidPayment) {
+                    await Membership.updateOne(
+                        {
+                            _id: payment.membership,
+                            user: payment.member,
+                            status: "active"
+                        },
+                        {
+                            $set: {
+                                status: "inactive",
+                            },
+                        },
+                        { session}
+                    );
+                }
+            }
+            
+            //Renewal refunds do not change membership dates or status
+            refundedPayment = payment;
+        });
+        return res.status(200).json({
+            message: "Payment refunded successfully",
+            payment: refundedPayment,
+        });
+    } catch(error) {
+        if(!error.statusCode) {
+            console.error("Error refunding payment:", error);
+        }
+
+        return res.status(error.statusCode || 500).json({
+            message: error.statusCode
+                ? error.message
+                : "Server error",
+        });
+    
+    } finally {
+        await session.endSession();
+    }
+}
+
+
 module.exports = {
     createPayment,
     getAllPayments,
     getPaymentById,
     updatePaymentStatus,
     getMyPayments,
-    getRevenueSummary
+    getRevenueSummary,
+    refundPayment,
+    exportPaymentsCSV,
 };

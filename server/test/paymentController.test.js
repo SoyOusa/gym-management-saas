@@ -1,5 +1,7 @@
 
 const mongoose = require("mongoose");
+const User = require("../models/User");
+const { sendEmail } = require("../services/emailService");
 
 jest.mock("../models/Payment", () => ({
     create: jest.fn(),
@@ -13,6 +15,14 @@ jest.mock("../models/Payment", () => ({
 jest.mock("../models/Membership", () => ({
     findOne: jest.fn(),
     findById: jest.fn(),
+}));
+
+jest.mock("../models/User", () => ({
+    findById: jest.fn(),
+}));
+
+jest.mock("../services/emailService", () => ({
+    sendEmail: jest.fn(),
 }));
 
 const Payment = require("../models/Payment");
@@ -32,10 +42,11 @@ const memberId = "507f1f77bcf86cd799439091";
 const membershipId = "507f1f77bcf86cd799439092";
 const paymentId = "507f1f77bcf86cd799439093";
 
-function mockRequest(body = {}, id = paymentId) {
+function mockRequest(body = {}, id = paymentId, query = {}) {
     return {
         body,
         params: { id },
+        query,
         user: { id: memberId, role: "admin" },
     };
 }
@@ -96,6 +107,8 @@ function mockPopulateChain(result) {
 
 beforeEach(() => {
     jest.resetAllMocks();
+    User.findById.mockResolvedValue(null);
+    sendEmail.mockResolvedValue({ messageId: "test-email" });
 });
 
 
@@ -642,15 +655,18 @@ describe("Payment controller - getMyPayments", () => {
     });
 });
 
+
 describe("Payment controller - getRevenueSummary", () => {
-    test("Returns revenue summary", async () => {
+    test("Returns revenue summary including refunds and net revenue", async () => {
         Payment.aggregate.mockResolvedValue([{
             totalPayments: 10,
             paidPayments: 6,
             pendingPayments: 2,
             failedPayments: 1,
             refundedPayments: 1,
-            totalRevenue: 300,
+            grossRevenue: 300,
+            refundedAmount: 50,
+            netRevenue: 250,
         }]);
 
         const res = mockResponse();
@@ -669,6 +685,9 @@ describe("Payment controller - getRevenueSummary", () => {
             failedPayments: 1,
             refundedPayments: 1,
             totalRevenue: 300,
+            grossRevenue: 300,
+            refundedAmount: 50,
+            netRevenue: 250,
         });
     });
 
@@ -687,9 +706,140 @@ describe("Payment controller - getRevenueSummary", () => {
             failedPayments: 0,
             refundedPayments: 0,
             totalRevenue: 0,
+            grossRevenue: 0,
+            refundedAmount: 0,
+            netRevenue: 0,
         });
     });
+
+
+    test("Filters payments by startDate", async () => {
+        Payment.aggregate.mockResolvedValue([]);
+
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, { startDate: "2026-11-01" }),
+            res
+        );
+
+        const pipeline = Payment.aggregate.mock.calls[0][0];
+
+        expect(pipeline[0]).toEqual({
+            $match: {
+                createdAt: {
+                    $gte: new Date("2026-11-01T00:00:00.000Z"),
+                },
+            },
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test("Filters payments by endDate inclusively", async () => {
+        Payment.aggregate.mockResolvedValue([]);
+
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, { endDate: "2026-11-13" }),
+            res
+        );
+
+        const pipeline = Payment.aggregate.mock.calls[0][0];
+
+        expect(pipeline[0]).toEqual({
+            $match: {
+                createdAt: {
+                    $lt: new Date("2026-11-14T00:00:00.000Z"),
+                },
+            },
+        });
+    });
+
+    test("Filters payments by both startDate and endDate", async () => {
+        Payment.aggregate.mockResolvedValue([]);
+
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, {
+                startDate: "2026-11-01",
+                endDate: "2026-11-13",
+            }),
+            res
+        );
+
+        const pipeline = Payment.aggregate.mock.calls[0][0];
+
+        expect(pipeline[0]).toEqual({
+            $match: {
+                createdAt: {
+                    $gte: new Date("2026-11-01T00:00:00.000Z"),
+                    $lt: new Date("2026-11-14T00:00:00.000Z"),
+                },
+            },
+        });
+    });
+
+    test("Rejects invalid startDate format", async () => {
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, { startDate: "11-01-2026" }),
+            res
+        );
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(Payment.aggregate).not.toHaveBeenCalled();
+    });
+
+    test("Rejects impossible calendar dates", async () => {
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, { startDate: "2026-02-30" }),
+            res
+        );
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(Payment.aggregate).not.toHaveBeenCalled();
+    });
+
+    test("Rejects startDate after endDate", async () => {
+        const res = mockResponse();
+
+        await getRevenueSummary(
+            mockRequest({}, paymentId, {
+                startDate: "2026-11-14",
+                endDate: "2026-11-13",
+            }),
+            res
+        );
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(Payment.aggregate).not.toHaveBeenCalled();
+    });
+
+    test("Uses all payments when no date range is supplied", async () => {
+        Payment.aggregate.mockResolvedValue([]);
+
+        const res = mockResponse();
+
+        await getRevenueSummary(mockRequest(), res);
+
+        const pipeline = Payment.aggregate.mock.calls[0][0];
+
+        expect(pipeline[0]).toEqual({
+            $group: expect.any(Object),
+        });
+
+        expect(pipeline.some(stage => stage.$match)).toBe(false);
+        expect(res.status).toHaveBeenCalledWith(200);
+    });
+
 });
+
 
 
 

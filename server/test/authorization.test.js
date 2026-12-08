@@ -19,9 +19,17 @@ jest.mock("../controllers/paymentController", () => ({
         res.status(200).json({ payments: [] });
     }),
 
+    refundPayment: jest.fn((req, res) => {
+        res.status(200).json({ message: "Mock payment refunded" });
+    }),
+
     getRevenueSummary: jest.fn((req, res) => {
         res.status(200).json({ totalRevenue: 0 });
     }),
+
+    exportPaymentsCSV: jest.fn((req, res) => {
+        res.status(200).json({ message: "Export payments" });
+    })
 }));
 
 const request = require("supertest");
@@ -119,11 +127,14 @@ jest.mock("../controllers/enrollmentController", () => ({
                 _id: req.params.id,
             },
         });
+    
+    
     }),
 }));
 
 const User = require("../models/User");
 const app = require("../app");
+const { exportPaymentsCSV } = require("../controllers/paymentController");
 
 describe("Role-based authorization", () => {
     test("Member cannot access admin payment endpoint", async () => {

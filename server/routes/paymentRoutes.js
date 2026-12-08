@@ -7,7 +7,9 @@ const {
     getPaymentById,
     updatePaymentStatus,
     getMyPayments,
-    getRevenueSummary
+    getRevenueSummary,
+    refundPayment,
+    exportPaymentsCSV,
 } = require("../controllers/paymentController");
 
 const {
@@ -15,7 +17,7 @@ const {
     authorizeRoles,
 } = require("../middleware/authMiddleware");
 
-// Admin only: create a membership payment
+//create a membership payment
 router.post(
     "/",
     protect,
@@ -31,6 +33,13 @@ router.get(
     getAllPayments
 );
 
+// Admin: Export payments as CSV
+router.get(
+    "/export",
+    protect,
+    authorizeRoles("admin"),
+    exportPaymentsCSV
+);
 //Member: get own payment 
 // Member route MUST come before /:id
 router.get(
@@ -59,7 +68,13 @@ router.patch(
     updatePaymentStatus
 );
 
-
+// Admin: Refund a paid payment
+router.patch(
+    "/:id/refund",
+    protect,
+    authorizeRoles("admin"),
+    refundPayment
+);
 
 module.exports = router;
 
