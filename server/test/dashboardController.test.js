@@ -29,6 +29,7 @@ const Attendance = require("../models/Attendance");
 
 const {
     getDashboardOverview,
+    getDateRange,
 } = require("../controllers/dashboardController");
 
 function mockResponse() {
@@ -47,7 +48,8 @@ beforeEach(() => {
 
     Payment.aggregate
         .mockResolvedValueOnce([{ totalRevenue: 5000 }])
-        .mockResolvedValueOnce([{ monthlyRevenue: 750 }]);
+        .mockResolvedValueOnce([{ monthlyRevenue: 750 }])
+        .mockResolvedValueOnce([{ periodRevenue: 750 }]);
     Payment.countDocuments.mockResolvedValue(6);
 
     Membership.aggregate.mockResolvedValue([
@@ -104,6 +106,7 @@ describe("Dashboard controller - getDashboardOverview", () => {
     test("Returns zero revenue and membership counts when no data exists", async () => {
         Payment.aggregate
             .mockReset()
+            .mockResolvedValueOnce([])
             .mockResolvedValueOnce([])
             .mockResolvedValueOnce([]);
 
@@ -170,4 +173,151 @@ describe("Dashboard controller - getDashboardOverview", () => {
             errorSpy.mockRestore();
         }
     });
+
+    test("Returns 400 for an invalid date range", async () => {
+        const res = mockResponse();
+
+        await getDashboardOverview({
+            query: { range: "year" },
+        }, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            message: "Invalid range. Use today, week, month, or custom.",
+        });
+
+        expect(User.countDocuments).not.toHaveBeenCalled();
+        expect(Payment.aggregate).not.toHaveBeenCalled();
+        expect(Attendance.countDocuments).not.toHaveBeenCalled();
+    });
+     
+        test("Applies custom date range to revenue and attendance queries", async () => {
+        const res = mockResponse();
+
+        await getDashboardOverview({
+            query: {
+                range: "custom",
+                startDate: "2026-12-01",
+                endDate: "2026-12-05",
+            },
+        }, res);
+
+        const expectedStart = new Date("2026-12-01T00:00:00.000Z");
+        const expectedEnd = new Date("2026-12-06T00:00:00.000Z");
+
+        expect(Payment.aggregate).toHaveBeenNthCalledWith(
+            3,
+            expect.arrayContaining([
+                {
+                    $match: {
+                        status: "paid",
+                        paidAt: {
+                            $gte: expectedStart,
+                            $lt: expectedEnd,
+                        },
+                    },
+                },
+            ])
+        );
+
+        expect(Attendance.countDocuments).toHaveBeenNthCalledWith(1, {
+            createdAt: {
+                $gte: expectedStart,
+                $lt: expectedEnd,
+            },
+        });
+
+        expect(Attendance.countDocuments).toHaveBeenNthCalledWith(2, {
+            status: "present",
+            createdAt: {
+                $gte: expectedStart,
+                $lt: expectedEnd,
+            },
+        });
+
+        expect(Attendance.countDocuments).toHaveBeenNthCalledWith(3, {
+            status: "absent",
+            createdAt: {
+                $gte: expectedStart,
+                $lt: expectedEnd,
+            },
+        });
+
+        expect(res.status).toHaveBeenCalledWith(200);
+    });
+
 });
+
+        
+    
+describe("Dashboard date range helper", () => {
+    const now = new Date("2026-12-09T12:00:00.000Z");
+
+    test("returns today's UTC date range", () => {
+        const result = getDateRange({ range: "today" }, now);
+
+        expect(result.startDate.toISOString()).toBe(
+            "2026-12-09T00:00:00.000Z"
+        );
+        expect(result.endDate.toISOString()).toBe(
+            "2026-12-10T00:00:00.000Z"
+        );
+    });
+
+    test("returns Monday to Monday for the current week", () => {
+        const result = getDateRange({ range: "week" }, now);
+
+        expect(result.startDate.toISOString()).toBe(
+            "2026-12-07T00:00:00.000Z"
+        );
+        expect(result.endDate.toISOString()).toBe(
+            "2026-12-14T00:00:00.000Z"
+        );
+    });
+
+    test("returns the current calendar month", () => {
+        const result = getDateRange({ range: "month" }, now);
+
+        expect(result.startDate.toISOString()).toBe(
+            "2026-12-01T00:00:00.000Z"
+        );
+        expect(result.endDate.toISOString()).toBe(
+            "2027-01-01T00:00:00.000Z"
+        );
+    });
+
+    test("returns an inclusive custom date range", () => {
+        const result = getDateRange({
+            range: "custom",
+            startDate: "2026-12-01",
+            endDate: "2026-12-05",
+        }, now);
+
+        expect(result.startDate.toISOString()).toBe(
+            "2026-12-01T00:00:00.000Z"
+        );
+        expect(result.endDate.toISOString()).toBe(
+            "2026-12-06T00:00:00.000Z"
+        );
+    });
+
+    test("rejects invalid custom dates", () => {
+        const result = getDateRange({
+            range: "custom",
+            startDate: "2026-02-30",
+            endDate: "2026-03-05",
+        }, now);
+
+        expect(result.error).toBe("Invalid custom date range.");
+    });
+
+    test("rejects unsupported ranges", () => {
+        const result = getDateRange({ range: "year" }, now);
+
+        expect(result.error).toBe(
+            "Invalid range. Use today, week, month, or custom."
+        );
+    });
+});
+
+
