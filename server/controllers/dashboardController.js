@@ -105,6 +105,7 @@ const getDashboardOverview = async (req, res) => {
             revenueResult,
             monthlyRevenueResult,
             periodRevenueResult,
+            revenueTrendResult,
             pendingPayments,
             membershipBreakdown,
             totalAttendance,
@@ -163,7 +164,34 @@ const getDashboardOverview = async (req, res) => {
                     },
                 },
             ]),
-            
+
+            Payment.aggregate([
+                {
+                    $match: {
+                        status: "paid",
+                        paidAt: {
+                            $gte: startDate,
+                            $lt: endDate,
+                        },
+                    },
+                },
+                {
+                    $group: {
+                        _id: {
+                            $dateToString: {
+                                format: "%Y-%m-%d",
+                                date: "$paidAt",
+                                timezone: "UTC",
+                            },
+                        },
+                        revenue: { $sum: "$amount" },
+                    },
+                },
+                {
+                    $sort: { _id: 1 },
+                },
+            ]),
+                        
             Payment.countDocuments({ status: "pending" }),
             Membership.aggregate([
                 { $match: { status: "active" } },
@@ -194,6 +222,10 @@ const getDashboardOverview = async (req, res) => {
         const periodRevenue = 
             periodRevenueResult[0]?.periodRevenue || 0;
 
+        const revenueTrend = revenueTrendResult.map((item) => ({
+            date: item._id,
+            revenue: item.revenue,
+        }));
         const attendanceRate = totalAttendance > 0
             ? Number(
                 ((presentAttendance / totalAttendance) * 100).toFixed(2)
@@ -223,6 +255,7 @@ const getDashboardOverview = async (req, res) => {
             absentAttendance,
             attendanceRate,
             periodRevenue, 
+            revenueTrend,
             dateRange: {
                 range,
                 startDate,
