@@ -32,7 +32,7 @@ const navigation = [
   },
 ]
 
-function DashboardLayout({ children }) {
+function DashboardLayout({ children, currentPage, setCurrentPage }) {
   return (
     <div className="dashboard-layout">
       <aside className="sidebar">
@@ -56,8 +56,9 @@ function DashboardLayout({ children }) {
                 return (
                   <button
                     key={item.label}
-                    className={`nav-item ${item.active ? 'active' : ''}`}
+                    className={`nav-item ${currentPage === item.label ? 'active' : ''}`}
                     type="button"
+                    onClick={() => setCurrentPage(item.label)}
                   >
                     <Icon size={19} />
                     <span>{item.label}</span>
