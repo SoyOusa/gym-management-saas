@@ -21,6 +21,14 @@ jest.mock("../controllers/userController", () => ({
             message: "Mock user updated",
         });
     }),
+    getMyAdminProfile: jest.fn((req, res) => {
+        res.status(200).json({ user: {} });
+    }),
+    updateMyAdminProfile: jest.fn((req, res) => {
+        res.status(200).json({
+            message: "Mock admin profile updated",
+        });
+    }),
 }));
 
 const User = require("../models/User");

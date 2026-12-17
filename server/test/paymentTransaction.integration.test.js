@@ -1,6 +1,10 @@
 const os = require("os");
 jest.setTimeout(30000);
 
+jest.mock("../services/emailService", () => ({
+    sendEmail: jest.fn().mockResolvedValue({ messageId: "test-message" }),
+}));
+
 const mongoose = require("mongoose");
 
 const User = require("../models/User");

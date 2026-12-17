@@ -24,6 +24,14 @@ const userSchema = new mongoose.Schema(
             required: true,
             minlength: 6,
         },
+        passwordResetToken: {
+            type: String,
+            select: false,
+        },
+        passwordResetExpires: {
+            type: Date,
+            select: false,
+        },
         role:{
             type: String,
             enum: ["admin", "trainer", "member"],

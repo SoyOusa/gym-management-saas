@@ -12,6 +12,9 @@ const attendanceRoutes = require("./routes/attendanceRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const dashboardRoutes = require("./routes/dashboardRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
+const gymSettingsRoutes = require("./routes/gymSettingsRoutes");
+const adminNotificationRoutes = require("./routes/adminNotificationRoutes");
+const trainerRoutes = require("./routes/trainerRoutes");
 
 const app = express();
 
@@ -29,6 +32,9 @@ app.use("/api/attendance", attendanceRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/gym-settings", gymSettingsRoutes);
+app.use("/api/admin", adminNotificationRoutes);
+app.use("/api/trainers", trainerRoutes);
 
 app.get("/", (req, res) => {
     res.json({

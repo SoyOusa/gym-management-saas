@@ -9,6 +9,8 @@ const {
     getAllUsers,
     getUserById,
     updateUser,
+    getMyAdminProfile,
+    updateMyAdminProfile
 } = require("../controllers/userController");
 
 const router = express.Router();
@@ -19,6 +21,21 @@ router.get(
     authorizeRoles("admin"),
     getAllUsers
 );
+// Admin profile routes
+router.get(
+    "/admin/profile",
+    protect,
+    authorizeRoles("admin"),
+    getMyAdminProfile
+);
+
+router.patch(
+    "/admin/profile",
+    protect,
+    authorizeRoles("admin"),
+    updateMyAdminProfile
+);
+
 
 router.get(
     "/:id",
@@ -33,5 +50,7 @@ router.patch(
     authorizeRoles("admin"),
     updateUser
 );
+
+
 
 module.exports = router;

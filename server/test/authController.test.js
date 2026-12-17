@@ -315,7 +315,7 @@ describe("Auth Controller - loginUser", () => {
         expect(jwt.sign).not.toHaveBeenCalled();
     });
 
-    test("Generates JWT with user ID, role, and one-hour expiration", async () => {
+    test("Generates JWT with user ID, role, and 24-hour expiration", async () => {
         User.findOne.mockResolvedValue(mockUser);
         bcrypt.compare.mockResolvedValue(true);
         jwt.sign.mockReturnValue("mock-jwt-token");
@@ -340,7 +340,7 @@ describe("Auth Controller - loginUser", () => {
                     role: "member",
                 },
                 "test-secret",
-                { expiresIn: "1h" }
+                { expiresIn: "24h" }
             );
 
             expect(res.status).toHaveBeenCalledWith(200);

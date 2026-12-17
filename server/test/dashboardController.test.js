@@ -49,7 +49,8 @@ beforeEach(() => {
     Payment.aggregate
         .mockResolvedValueOnce([{ totalRevenue: 5000 }])
         .mockResolvedValueOnce([{ monthlyRevenue: 750 }])
-        .mockResolvedValueOnce([{ periodRevenue: 750 }]);
+        .mockResolvedValueOnce([{ periodRevenue: 750 }])
+        .mockResolvedValueOnce([]);
     Payment.countDocuments.mockResolvedValue(6);
 
     Membership.aggregate.mockResolvedValue([
@@ -106,6 +107,7 @@ describe("Dashboard controller - getDashboardOverview", () => {
     test("Returns zero revenue and membership counts when no data exists", async () => {
         Payment.aggregate
             .mockReset()
+            .mockResolvedValueOnce([])
             .mockResolvedValueOnce([])
             .mockResolvedValueOnce([])
             .mockResolvedValueOnce([]);
